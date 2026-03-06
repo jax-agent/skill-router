@@ -150,17 +150,20 @@ For advanced users, an optional `--semantic` flag uses the agent's own LLM to pi
 | Gemini CLI | `SessionStart` hook | `skillrouter install gemini` |
 | Codex | `AGENTS.md` injection | `skillrouter install codex` |
 | OpenClaw | Workspace skill | `skillrouter install openclaw` |
+| Pi | Skill injection | `skillrouter install pi` |
 
 ## Skill Directory Scanning
 
 SkillRouter scans these directories by default:
 
 ```
-~/.claude/skills/          # Claude Code user skills
-.claude/skills/            # Claude Code project skills
-~/.gemini/skills/          # Gemini CLI user skills
+~/.claude/skills/              # Claude Code user skills
+.claude/skills/                # Claude Code project skills
+~/.gemini/skills/              # Gemini CLI user skills
 ~/.openclaw/workspace/skills/  # OpenClaw workspace skills
-./skills/                  # Local project skills
+~/.pi/agent/skills/            # Pi coding agent skills
+~/.agents/skills/              # Pi/agent universal skills
+./skills/                      # Local project skills
 ```
 
 Add custom directories:
@@ -203,6 +206,35 @@ Config is stored at `~/.skillrouter/config.json`:
   "max_results": 3
 }
 ```
+
+## Performance
+
+> Benchmarked against 62 indexed skills, 130 test queries. Run `skillrouter eval` to reproduce.
+
+### Routing Accuracy
+
+| Metric | SkillRouter (TF-IDF) | Naive Baseline |
+|--------|---------------------|----------------|
+| Precision@1 | 86.9% | 80.8% |
+| Hit@3 | 96.2% | 92.3% |
+| MRR | 0.913 | 0.859 |
+
+*Naive baseline: substring match on skill name + description. No TF-IDF weighting.*
+
+TF-IDF outperforms naive substring matching on every metric. Common failure modes:
+- **Vague action queries** — "start a database in a container" confused by unrelated skill descriptions
+- **Semantic synonyms** — "Gmail" doesn't surface `gog` without knowing it handles Google Workspace
+- **CLI name mismatches** — "Whisper offline" routes to the API variant before the local variant
+
+### Context Efficiency
+
+| Approach | Context Size | vs. Loading All Skills |
+|----------|-------------|----------------------|
+| Load all skills | ~251 KB (~64,219 tokens) | 1× (baseline) |
+| SkillRouter catalog | ~5.5 KB (~1,410 tokens) | 45× smaller |
+| SkillRouter lean mode | ~248 bytes (~62 tokens) | 1,035× smaller |
+
+*Token estimates: characters ÷ 4. Measured against 62 real skills across all indexed directories.*
 
 ## Contributing
 

@@ -18,6 +18,7 @@ import { buildIndex, saveIndex, loadIndex } from './indexer.js';
 import { findSkills, loadSkill, generateCatalog, generateLeanContext } from './router.js';
 import { install } from './installer.js';
 import { loadConfig, addScanDir, INDEX_PATH } from './config.js';
+import { runEval } from './eval.js';
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -163,13 +164,18 @@ async function main() {
       const agent = args[1];
       if (!agent) {
         console.error('Usage: skillrouter install <agent>');
-        console.error('Agents: claude-code, gemini, codex, openclaw');
+        console.error('Agents: claude-code, gemini, codex, openclaw, pi');
         process.exit(1);
       }
 
       const catalog = args.includes('--catalog');
       const result = await install(agent, catalog);
       console.log(result);
+      break;
+    }
+
+    case 'eval': {
+      await runEval();
       break;
     }
 
@@ -210,7 +216,8 @@ Usage:
   skillrouter list                   List all indexed skills
   skillrouter stats                  Show index statistics
   skillrouter context                Output compact catalog (for hooks)
-  skillrouter install <agent>        Configure hook (claude-code|gemini|codex|openclaw)
+  skillrouter eval                   Run benchmark eval (Precision@1, Hit@3, MRR)
+  skillrouter install <agent>        Configure hook (claude-code|gemini|codex|openclaw|pi)
   skillrouter config [add-dir DIR]   View/edit configuration
   skillrouter --version              Show version
 `);

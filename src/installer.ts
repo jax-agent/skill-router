@@ -250,6 +250,86 @@ SkillRouter maintains an index of all installed skills. It matches your query ag
 }
 
 /**
+ * Install SkillRouter for Pi coding agent.
+ *
+ * Pi reads skills natively from ~/.pi/agent/skills/ and ~/.agents/skills/.
+ * We create a SkillRouter meta-skill there that instructs Pi to use
+ * skillrouter find for cross-agent skill discovery.
+ */
+export async function installPi(catalog = false): Promise<string> {
+  const skillDir = join(homedir(), '.pi', 'agent', 'skills', 'skill-router');
+  const skillPath = join(skillDir, 'SKILL.md');
+
+  await mkdir(skillDir, { recursive: true });
+
+  const skillContent = `---
+name: skill-router
+description: Route to the right skill on demand across all agent skill directories (Claude Code, OpenClaw, Codex, and custom). Use when you need a specialized skill but don't know which one, or when cross-agent skill discovery is needed. Run \`skillrouter find "task description"\` to find matching skills from all indexed directories, then \`skillrouter load <name>\` to get full instructions.
+---
+
+# SkillRouter — Cross-Agent Skill Discovery
+
+SkillRouter indexes skills from all your agent skill directories and routes queries to the right one.
+
+## Usage
+
+\`\`\`bash
+# Find a skill for your task (searches ALL indexed directories)
+skillrouter find "generate an image"
+
+# Load a specific skill's full content
+skillrouter load nano-banana-pro
+
+# List all available skills
+skillrouter list
+
+# Browse catalog
+skillrouter context
+\`\`\`
+
+## When to Use
+
+- Before starting any task, check if there's a specialized skill for it
+- When a skill exists in Claude Code or OpenClaw directories that Pi doesn't natively scan
+- When you need instructions for a tool you haven't used before
+
+## Indexed Directories
+
+SkillRouter scans: ~/.pi/agent/skills/, ~/.agents/skills/, ~/.claude/skills/, ~/.openclaw/workspace/skills/, .pi/skills/, .agents/skills/
+`;
+
+  await writeFile(skillPath, skillContent, 'utf-8');
+
+  // Also add SkillRouter scan dirs to Pi's skill settings if possible
+  const piSettingsPath = join(homedir(), '.pi', 'agent', 'settings.json');
+  const piSettings = await readJsonFile(piSettingsPath);
+
+  // Add SkillRouter-managed dirs to Pi's skills array
+  const currentSkills = (piSettings.skills as string[] | undefined) ?? [];
+  const extraDirs = ['~/.openclaw/workspace/skills', '~/.claude/skills'];
+  let added = false;
+  for (const dir of extraDirs) {
+    if (!currentSkills.includes(dir)) {
+      currentSkills.push(dir);
+      added = true;
+    }
+  }
+
+  if (added) {
+    piSettings.skills = currentSkills;
+    try {
+      await copyFile(piSettingsPath, piSettingsPath + '.bak');
+    } catch { /* no existing file */ }
+    await writeJsonFile(piSettingsPath, piSettings);
+  }
+
+  const dirsNote = added
+    ? '\n   Also added OpenClaw + Claude Code skill dirs to ~/.pi/agent/settings.json'
+    : '';
+  return `✅ Installed SkillRouter skill for Pi.\n   Path: ${skillPath}${dirsNote}`;
+}
+
+/**
  * Install SkillRouter for a specific agent.
  */
 export async function install(agent: string, catalog = false): Promise<string> {
@@ -264,7 +344,9 @@ export async function install(agent: string, catalog = false): Promise<string> {
       return installCodex();
     case 'openclaw':
       return installOpenClaw();
+    case 'pi':
+      return installPi(catalog);
     default:
-      return `Unknown agent: ${agent}\nSupported: claude-code, gemini, codex, openclaw`;
+      return `Unknown agent: ${agent}\nSupported: claude-code, gemini, codex, openclaw, pi`;
   }
 }
