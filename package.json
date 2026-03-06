@@ -1,0 +1,43 @@
+{
+  "name": "skill-router",
+  "version": "0.1.0",
+  "description": "One skill to route them all — meta-skill that gives AI agents unlimited skills without burning context tokens",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "skillrouter": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "skill-router",
+    "claude-code",
+    "gemini-cli",
+    "codex",
+    "openclaw",
+    "ai-agent",
+    "skills",
+    "routing",
+    "context-optimization"
+  ],
+  "author": "jax-agent",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jax-agent/skill-router"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0",
+    "@types/node": "^22.0.0"
+  }
+}
