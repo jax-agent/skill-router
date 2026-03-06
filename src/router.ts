@@ -1,11 +1,13 @@
 /**
  * Skill router — matches natural language queries to indexed skills
- * using TF-IDF scoring. Zero dependencies, zero LLM calls.
+ * using BM25 scoring with stemming and synonym expansion.
+ * Zero dependencies, zero LLM calls.
  */
 
 import { readFile } from 'node:fs/promises';
 import type { SkillEntry, SkillIndex, MatchResult } from './types.js';
 import { expandHome } from './indexer.js';
+import { stem } from './text-utils.js';
 
 /** Stopwords to remove from queries (same set as indexer). */
 const STOPWORDS = new Set([
@@ -18,60 +20,201 @@ const STOPWORDS = new Set([
   'we', 'our', 'you', 'your', 'want', 'like', 'please', 'help',
 ]);
 
+// Re-export stem so callers can import it from router or text-utils interchangeably
+export { stem } from './text-utils.js';
+
 /**
- * Tokenize a string into lowercase keywords, removing stopwords.
+ * Synonym map for query expansion. Applied to query tokens only.
+ * Union semantics: original tokens + expansions (no replacement).
+ */
+const SYNONYMS: Record<string, string[]> = {
+  // Email / Google
+  'gmail': ['gog', 'google', 'email', 'mail'],
+  'email': ['gog', 'himalaya', 'mail', 'imap'],
+  'mail': ['email', 'imap', 'smtp'],
+  'calendar': ['gog', 'schedule', 'event'],
+  'drive': ['gog', 'google', 'storage'],
+
+  // Container / Docker
+  'docker': ['podman', 'container', 'image'],
+  'container': ['podman', 'docker'],
+  'kubernetes': ['podman', 'k8s', 'container'],
+
+  // GitHub / Git
+  'pr': ['github', 'pullrequest', 'pull'],
+  'pullrequest': ['github', 'pr', 'pull'],
+  'ci': ['github', 'actions', 'pipeline'],
+  'repo': ['github', 'git', 'repository'],
+
+  // AI / Models
+  'gpt': ['openai', 'chatgpt'],
+  'chatgpt': ['openai', 'gpt'],
+  'whisper': ['openai-whisper', 'transcribe', 'speech'],
+  'transcribe': ['openai-whisper', 'whisper', 'speech'],
+  'speech': ['sag', 'tts', 'whisper', 'openai-whisper', 'sherpa'],
+  'tts': ['sag', 'speech', 'sherpa-onnx-tts'],
+  'dalle': ['openai-image-gen', 'image', 'generate'],
+
+  // Browser
+  'chrome': ['agent-browser', 'browser', 'web'],
+  'browser': ['agent-browser', 'web', 'scrape'],
+  'scrape': ['agent-browser', 'web'],
+  'selenium': ['agent-browser', 'browser'],
+
+  // Music / Audio
+  'spotify': ['spotify-player', 'music', 'play'],
+  'sonos': ['sonoscli', 'speaker', 'audio'],
+  'music': ['spotify-player', 'sonoscli', 'audio'],
+  'hue': ['openhue', 'lights', 'philips'],
+  'lights': ['openhue', 'hue'],
+
+  // Photos / Video
+  'screenshot': ['peekaboo', 'camsnap', 'capture'],
+  'capture': ['camsnap', 'peekaboo', 'screenshot'],
+  'camera': ['camsnap', 'peekaboo'],
+  'photo': ['camsnap', 'nano-banana-pro', 'image'],
+  'video': ['video-frames', 'camsnap', 'ffmpeg'],
+
+  // Notes / Tasks
+  'note': ['bear-notes', 'apple-notes', 'obsidian', 'notion'],
+  'notes': ['bear-notes', 'apple-notes', 'obsidian', 'notion'],
+  'todo': ['things-mac', 'apple-reminders', 'trello'],
+  'task': ['things-mac', 'trello', 'apple-reminders'],
+  'reminder': ['apple-reminders', 'things-mac'],
+  'project': ['trello', 'notion', 'things-mac'],
+
+  // Security / Auth
+  'password': ['1password', 'secret', 'credential'],
+  'secret': ['1password', 'password', 'credential'],
+  'credential': ['1password', 'password', 'secret'],
+  'vault': ['1password', 'secret'],
+
+  // Coding / Dev
+  'codex': ['coding-agent', 'agent'],
+  'claude': ['coding-agent', 'claude-code-workflow'],
+  'agent': ['coding-agent', 'claude-code-workflow'],
+  'worktree': ['gfork', 'git', 'branch'],
+  'fork': ['gfork', 'git', 'branch'],
+
+  // Slack / Discord / Messaging
+  'message': ['slack', 'discord', 'imsg'],
+  'chat': ['slack', 'discord', 'imsg', 'bluebubbles'],
+  'imessage': ['imsg', 'bluebubbles', 'sms'],
+  'sms': ['imsg', 'bluebubbles'],
+
+  // Offline / Local
+  'offline': ['sherpa-onnx-tts', 'openai-whisper', 'local'],
+  'local': ['sherpa-onnx-tts', 'openai-whisper'],
+};
+
+/**
+ * Expand query tokens with synonyms. Returns original tokens PLUS expansions.
+ * Only applied to query tokens — not to indexed terms.
+ */
+export function expandSynonyms(tokens: string[]): string[] {
+  const expanded = new Set(tokens);
+  for (const token of tokens) {
+    const syns = SYNONYMS[token];
+    if (syns) {
+      for (const syn of syns) {
+        expanded.add(syn);
+      }
+    }
+  }
+  return Array.from(expanded);
+}
+
+/**
+ * Tokenize a string into lowercase keywords, removing stopwords and applying stemming.
  */
 export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
-    .filter(w => w.length > 1 && !STOPWORDS.has(w));
+    .filter(w => w.length > 1 && !STOPWORDS.has(w))
+    .map(w => stem(w));
 }
 
+// BM25 parameters
+const BM25_K1 = 1.5;
+const BM25_B = 0.75;
+
 /**
- * Compute inverse document frequency for a term across skills.
- * IDF = log(N / (1 + df)) where df = number of skills containing the term.
+ * Compute the combined text of a skill for BM25 scoring.
  */
-function idf(term: string, skills: SkillEntry[]): number {
-  const df = skills.filter(s =>
-    s.keywords.includes(term) ||
-    s.name.toLowerCase().includes(term) ||
-    s.description.toLowerCase().includes(term)
-  ).length;
-
-  return Math.log((skills.length + 1) / (1 + df));
+function getSkillText(skill: SkillEntry): string {
+  return `${skill.name} ${skill.description} ${skill.keywords.join(' ')}`.toLowerCase();
 }
 
 /**
- * Compute term frequency for a term in a skill's combined text.
- * TF = count(term) / total_terms
+ * Get stemmed tokens from skill text for BM25 scoring.
+ * Strips punctuation and applies stemming so document tokens and query tokens
+ * use the same normalized forms.
  */
-function tf(term: string, skill: SkillEntry): number {
-  const allText = `${skill.name} ${skill.description} ${skill.keywords.join(' ')}`.toLowerCase();
-  const words = allText.split(/\s+/);
-  const count = words.filter(w => w === term || w.includes(term)).length;
-  return count / (words.length || 1);
+function getSkillTokens(skill: SkillEntry): string[] {
+  return getSkillText(skill)
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 0)
+    .map(w => stem(w));
 }
 
 /**
- * Score a single skill against a query using TF-IDF with boosting.
+ * Compute average document length across all skills.
+ */
+function computeAvgDocLen(skills: SkillEntry[]): number {
+  if (skills.length === 0) return 1;
+  const total = skills.reduce((sum, s) => sum + getSkillTokens(s).length, 0);
+  return total / skills.length;
+}
+
+/**
+ * BM25 IDF: log((N - df + 0.5) / (df + 0.5) + 1)
+ * where N = total skills, df = skills containing term.
+ * Uses stemmed token sets for consistent matching.
+ */
+function bm25IDF(term: string, skills: SkillEntry[]): number {
+  const N = skills.length;
+  const df = skills.filter(s => getSkillTokens(s).includes(term)).length;
+  return Math.log((N - df + 0.5) / (df + 0.5) + 1);
+}
+
+/**
+ * Score a single skill against a query using BM25 with boosting.
+ * Compatible interface with original TF-IDF scoreSkill.
  */
 function scoreSkill(queryTokens: string[], skill: SkillEntry, allSkills: SkillEntry[]): number {
+  const avgdl = computeAvgDocLen(allSkills);
+  const docTokens = getSkillTokens(skill);
+  const docLen = docTokens.length;
+
+  // Build term frequency map for this document
+  const tfMap = new Map<string, number>();
+  for (const t of docTokens) {
+    tfMap.set(t, (tfMap.get(t) ?? 0) + 1);
+  }
+
   let score = 0;
+  const skillNameLower = skill.name.toLowerCase();
 
   for (const token of queryTokens) {
-    const termFreq = tf(token, skill);
-    const inverseDocFreq = idf(token, allSkills);
-    score += termFreq * inverseDocFreq;
+    const rawTF = tfMap.get(token) ?? 0;
+
+    // BM25 term frequency component
+    const numerator = rawTF * (BM25_K1 + 1);
+    const denominator = rawTF + BM25_K1 * (1 - BM25_B + BM25_B * (docLen / avgdl));
+    const idf = bm25IDF(token, allSkills);
+
+    score += idf * (numerator / (denominator || 1));
 
     // Boost: exact name match (strong signal)
-    if (skill.name.toLowerCase() === token) {
+    if (skillNameLower === token) {
       score += 2.0;
     }
 
     // Boost: name contains token
-    if (skill.name.toLowerCase().includes(token) && skill.name.toLowerCase() !== token) {
+    if (skillNameLower.includes(token) && skillNameLower !== token) {
       score += 0.5;
     }
 
@@ -82,6 +225,18 @@ function scoreSkill(queryTokens: string[], skill: SkillEntry, allSkills: SkillEn
   }
 
   return score;
+}
+
+/**
+ * Tokenize without stemming — returns clean lowercase words with stopwords removed.
+ * Used internally so synonym expansion happens on natural-language tokens before stemming.
+ */
+function tokenizeRaw(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 1 && !STOPWORDS.has(w));
 }
 
 /**
@@ -96,8 +251,15 @@ export function findSkills(query: string, index: SkillIndex, maxResults = 3): Ma
   if (!query.trim()) return [];
   if (index.skills.length === 0) return [];
 
-  const queryTokens = tokenize(query);
-  if (queryTokens.length === 0) return [];
+  // Step 1: raw tokens (no stemming yet) for synonym expansion
+  const rawTokens = tokenizeRaw(query);
+  if (rawTokens.length === 0) return [];
+
+  // Step 2: expand synonyms on raw tokens (natural-language keys)
+  const expandedRaw = expandSynonyms(rawTokens);
+
+  // Step 3: apply stemming to all tokens (original + expanded)
+  const queryTokens = [...new Set(expandedRaw.map(t => stem(t)))];
 
   const scored = index.skills.map(skill => ({
     skill,

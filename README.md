@@ -12,9 +12,13 @@ SkillRouter is a meta-skill that gives AI coding agents (Claude Code, Gemini CLI
 
 Every AI agent loads skills into its context window. More skills = more tokens burned before the agent even starts working.
 
-- **50 skills × ~2KB each = 100KB of context** wasted on skills you're not using
-- **Context windows have limits** — you hit a ceiling fast
-- **Most sessions use 1-2 skills** — the other 48 are dead weight
+Modern agents (Claude Code, Pi, Codex) already do progressive disclosure — they load name+description (frontmatter) at startup and full skill content on demand. So the real overhead for 62 skills is roughly **~9 KB / ~2,300 tokens** of front matter, not 100KB.
+
+Even so, there are real problems:
+- **Context still grows linearly** with skill count — 500 skills means 5× the startup cost
+- **No cross-agent routing** — each agent's native skill system only sees its own skills
+- **No explicit routing surface** — agents must infer which skill to load from raw descriptions
+- **Most sessions use 1-2 skills** — the rest is dead weight at startup
 
 ## The Solution
 
@@ -133,10 +137,11 @@ The index is stored as a compact JSON file (`~/.skillrouter/index.json`):
 
 SkillRouter uses a **zero-dependency, zero-LLM** matching algorithm:
 
-1. **Tokenize** the query into keywords
-2. **TF-IDF score** against skill descriptions + keywords
-3. **Boost** exact name matches
-4. **Return** top match (or top-N with `--top N`)
+1. **Tokenize** the query into keywords (stopword removal + stemming)
+2. **Synonym expansion** — "gmail" → gog, "docker" → podman, etc.
+3. **BM25 score** against skill descriptions + keywords (Okapi BM25, industry standard)
+4. **Boost** exact name matches (+2.0), name-contains (+0.5), keyword match (+0.3)
+5. **Return** top match (or top-N with `--top N`)
 
 No embeddings. No API calls. No vectors. Just fast text matching that works offline.
 
@@ -179,7 +184,7 @@ skill-router/
 ├── src/
 │   ├── cli.ts              # CLI entry point
 │   ├── indexer.ts           # Scans skills, extracts frontmatter, builds index
-│   ├── router.ts            # TF-IDF matching engine
+│   ├── router.ts            # BM25 matching engine (+ stemming, synonym expansion)
 │   ├── installer.ts         # Agent hook configuration
 │   ├── hook.ts              # SessionStart hook script (injected into agents)
 │   └── types.ts             # Shared type definitions
@@ -209,32 +214,40 @@ Config is stored at `~/.skillrouter/config.json`:
 
 ## Performance
 
-> Benchmarked against 62 indexed skills, 130 test queries. Run `skillrouter eval` to reproduce.
-
 ### Routing Accuracy
 
-| Metric | SkillRouter (TF-IDF) | Naive Baseline |
-|--------|---------------------|----------------|
-| Precision@1 | 86.9% | 80.8% |
-| Hit@3 | 96.2% | 92.3% |
-| MRR | 0.913 | 0.859 |
+> Benchmarked against 62 indexed skills, 130 test queries. Run `skillrouter eval` to reproduce.
 
-*Naive baseline: substring match on skill name + description. No TF-IDF weighting.*
+| Metric | BM25 + Stemmer + Synonyms | TF-IDF (old) | Naive Baseline |
+|--------|--------------------------|--------------|----------------|
+| Precision@1 | **91.5%** | 86.9% | 80.8% |
+| Hit@3 | **98.5%** | 96.2% | 92.3% |
+| MRR | **0.949** | 0.913 | 0.859 |
 
-TF-IDF outperforms naive substring matching on every metric. Common failure modes:
-- **Vague action queries** — "start a database in a container" confused by unrelated skill descriptions
-- **Semantic synonyms** — "Gmail" doesn't surface `gog` without knowing it handles Google Workspace
-- **CLI name mismatches** — "Whisper offline" routes to the API variant before the local variant
+*Naive baseline: substring match on skill name + description.*
+
+Key improvements from TF-IDF baseline:
+- **BM25 scoring** — better term frequency saturation and length normalization
+- **Stemming** — "generating" and "images" now match "generate" and "image" indexed terms
+- **Synonym expansion** — "Gmail" → `gog`, "docker" → `podman`, "browser" → `agent-browser`
+
+Remaining failure modes:
+- **Whisper local vs. cloud** — three near-identical skills with overlapping descriptions
+- **Ambiguous action queries** — "scope a project" doesn't clearly signal `dev-process`
 
 ### Context Efficiency
 
-| Approach | Context Size | vs. Loading All Skills |
-|----------|-------------|----------------------|
-| Load all skills | ~251 KB (~64,219 tokens) | 1× (baseline) |
-| SkillRouter catalog | ~5.5 KB (~1,410 tokens) | 45× smaller |
-| SkillRouter lean mode | ~248 bytes (~62 tokens) | 1,035× smaller |
+| Approach | Context Size | Tokens (est.) |
+|----------|-------------|---------------|
+| Native agent front matter (all 62 skills) | ~9 KB | ~2,300 |
+| SkillRouter catalog mode | ~5.6 KB | ~1,400 |
+| SkillRouter lean mode | ~248 bytes | ~62 |
 
-*Token estimates: characters ÷ 4. Measured against 62 real skills across all indexed directories.*
+*"Native agent front matter" = what Pi/Claude Code load natively (name+description for all skills). Token estimates: characters ÷ 4.*
+
+- **Lean mode wins by 37×** over native front matter — constant cost regardless of skill count
+- **Catalog mode wins by 1.6×** — useful for smaller collections where browsability matters
+- **The bigger win** is cross-agent routing and an explicit routing surface, not raw token savings
 
 ## Contributing
 

@@ -65,8 +65,11 @@ description: 'single quoted'
 describe('extractKeywords', () => {
   it('should tokenize and remove stopwords', () => {
     const kw = extractKeywords('Generate images with the AI model');
+    // With stemming applied: "generate" stays (length ≤ 6 for "ing" rule, but "generate" doesn't end in "ing")
+    // "images" → stem → "imag" (strip "es", length > 4)
+    // "model" stays
     expect(kw).toContain('generate');
-    expect(kw).toContain('images');
+    expect(kw).toContain('imag'); // stemmed form of "images"
     expect(kw).toContain('model');
     expect(kw).not.toContain('with');
     expect(kw).not.toContain('the');

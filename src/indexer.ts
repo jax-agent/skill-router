@@ -7,6 +7,7 @@ import { readdir, readFile, stat, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname, basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import type { SkillEntry, SkillIndex, SkillFrontmatter } from './types.js';
+import { stem } from './text-utils.js';
 
 /** English stopwords to filter from keyword extraction. */
 const STOPWORDS = new Set([
@@ -64,14 +65,16 @@ export function extractFrontmatter(content: string): SkillFrontmatter {
 }
 
 /**
- * Extract keywords from text by tokenizing, lowercasing, and removing stopwords.
+ * Extract keywords from text by tokenizing, lowercasing, removing stopwords, and stemming.
+ * Stemming is applied so indexed terms and query terms use the same stems.
  */
 export function extractKeywords(text: string): string[] {
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
-    .filter(w => w.length > 2 && !STOPWORDS.has(w));
+    .filter(w => w.length > 2 && !STOPWORDS.has(w))
+    .map(w => stem(w));
 
   return [...new Set(words)];
 }
