@@ -12,7 +12,7 @@
  */
 
 export { buildIndex, saveIndex, loadIndex, scanDirectory, parseSkillFile, extractFrontmatter, extractKeywords } from './indexer.js';
-export { findSkills, loadSkill, generateCatalog, tokenize } from './router.js';
+export { findSkills, loadSkill, generateCatalog, generateLeanContext, tokenize } from './router.js';
 export { install } from './installer.js';
 export { loadConfig, saveConfig, addScanDir, removeScanDir } from './config.js';
 export type { SkillEntry, SkillIndex, RouterConfig, MatchResult, SkillFrontmatter } from './types.js';

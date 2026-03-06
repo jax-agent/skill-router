@@ -41,10 +41,12 @@ async function writeJsonFile(path: string, data: Record<string, unknown>): Promi
 /**
  * Install SkillRouter hook for Claude Code.
  *
- * Adds a SessionStart hook to ~/.claude/settings.json that runs
- * `skillrouter context` to inject the skill catalog into every session.
+ * Default (lean mode): Injects minimal routing instructions (~50 tokens).
+ * With --catalog flag: Injects full skill catalog (~5 tokens/skill).
+ *
+ * Lean mode scales to thousands of skills with constant context cost.
  */
-export async function installClaudeCode(): Promise<string> {
+export async function installClaudeCode(catalog = false): Promise<string> {
   const settingsPath = join(homedir(), '.claude', 'settings.json');
   const settings = await readJsonFile(settingsPath);
 
@@ -70,13 +72,17 @@ export async function installClaudeCode(): Promise<string> {
     return 'SkillRouter hook already installed for Claude Code.';
   }
 
-  // Add the hook
+  // Add the hook — lean mode (default) or catalog mode
+  const hookCommand = catalog
+    ? `${getSkillRouterBin()} context`
+    : `${getSkillRouterBin()} lean-context`;
+
   sessionStartHooks.push({
     matcher: '',
     hooks: [
       {
         type: 'command',
-        command: `${getSkillRouterBin()} context`,
+        command: hookCommand,
       },
     ],
   });
@@ -90,7 +96,8 @@ export async function installClaudeCode(): Promise<string> {
 
   await writeJsonFile(settingsPath, settings);
 
-  return `✅ Installed SkillRouter hook for Claude Code.\n   Config: ${settingsPath}\n   Hook: SessionStart → skillrouter context`;
+  const mode = catalog ? 'catalog' : 'lean';
+  return `✅ Installed SkillRouter hook for Claude Code (${mode} mode).\n   Config: ${settingsPath}\n   Hook: SessionStart → skillrouter ${catalog ? 'context' : 'lean-context'}`;
 }
 
 /**
@@ -98,7 +105,7 @@ export async function installClaudeCode(): Promise<string> {
  *
  * Adds a SessionStart hook to ~/.gemini/settings.json.
  */
-export async function installGemini(): Promise<string> {
+export async function installGemini(catalog = false): Promise<string> {
   const settingsPath = join(homedir(), '.gemini', 'settings.json');
   const settings = await readJsonFile(settingsPath);
 
@@ -122,12 +129,16 @@ export async function installGemini(): Promise<string> {
     return 'SkillRouter hook already installed for Gemini CLI.';
   }
 
+  const hookCommand = catalog
+    ? `${getSkillRouterBin()} context`
+    : `${getSkillRouterBin()} lean-context`;
+
   sessionStartHooks.push({
     matcher: '',
     hooks: [
       {
         type: 'command',
-        command: `${getSkillRouterBin()} context`,
+        command: hookCommand,
       },
     ],
   });
@@ -140,7 +151,8 @@ export async function installGemini(): Promise<string> {
 
   await writeJsonFile(settingsPath, settings);
 
-  return `✅ Installed SkillRouter hook for Gemini CLI.\n   Config: ${settingsPath}\n   Hook: SessionStart → skillrouter context`;
+  const mode = catalog ? 'catalog' : 'lean';
+  return `✅ Installed SkillRouter hook for Gemini CLI (${mode} mode).\n   Config: ${settingsPath}\n   Hook: SessionStart → skillrouter ${catalog ? 'context' : 'lean-context'}`;
 }
 
 /**
@@ -240,14 +252,14 @@ SkillRouter maintains an index of all installed skills. It matches your query ag
 /**
  * Install SkillRouter for a specific agent.
  */
-export async function install(agent: string): Promise<string> {
+export async function install(agent: string, catalog = false): Promise<string> {
   switch (agent.toLowerCase().replace(/[\s-]/g, '')) {
     case 'claudecode':
     case 'claude':
-      return installClaudeCode();
+      return installClaudeCode(catalog);
     case 'gemini':
     case 'geminicli':
-      return installGemini();
+      return installGemini(catalog);
     case 'codex':
       return installCodex();
     case 'openclaw':

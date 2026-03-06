@@ -15,7 +15,7 @@
  */
 
 import { buildIndex, saveIndex, loadIndex } from './indexer.js';
-import { findSkills, loadSkill, generateCatalog } from './router.js';
+import { findSkills, loadSkill, generateCatalog, generateLeanContext } from './router.js';
 import { install } from './installer.js';
 import { loadConfig, addScanDir, INDEX_PATH } from './config.js';
 
@@ -146,9 +146,16 @@ async function main() {
     }
 
     case 'context': {
-      // Hook output — compact catalog to stdout
+      // Hook output — full catalog to stdout
       const index = await getIndex();
       process.stdout.write(generateCatalog(index));
+      break;
+    }
+
+    case 'lean-context': {
+      // Hook output — minimal routing instructions (constant size)
+      const index = await getIndex();
+      process.stdout.write(generateLeanContext(index));
       break;
     }
 
@@ -160,7 +167,8 @@ async function main() {
         process.exit(1);
       }
 
-      const result = await install(agent);
+      const catalog = args.includes('--catalog');
+      const result = await install(agent, catalog);
       console.log(result);
       break;
     }

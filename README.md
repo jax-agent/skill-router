@@ -4,6 +4,10 @@
 
 SkillRouter is a meta-skill that gives AI coding agents (Claude Code, Gemini CLI, Codex, OpenClaw) access to unlimited skills without burning context tokens. Instead of loading every skill into the agent's context window, SkillRouter maintains a compact index and loads only the skill you need, when you need it.
 
+<p align="center">
+  <img src="docs/architecture.png" alt="SkillRouter Architecture — agents route through a central hub to dynamically load skills on demand" width="800" />
+</p>
+
 ## The Problem
 
 Every AI agent loads skills into its context window. More skills = more tokens burned before the agent even starts working.
@@ -64,16 +68,22 @@ skillrouter index --dir ~/.my-skills --dir ./project-skills
 ### Set up the hook (Claude Code)
 
 ```bash
-# Auto-configure the SessionStart hook
+# Lean mode (default) — injects ~50 tokens of routing instructions
+# Scales to thousands of skills with constant context cost
 skillrouter install claude-code
+
+# Catalog mode — injects full skill list (~5 tokens per skill)
+# Better for smaller collections where browsability matters
+skillrouter install claude-code --catalog
 ```
 
-This adds a `SessionStart` hook to `~/.claude/settings.json` that injects the skill index on every session start.
+This adds a `SessionStart` hook to `~/.claude/settings.json` that runs on every session start.
 
 ### Set up the hook (Gemini CLI)
 
 ```bash
-skillrouter install gemini
+skillrouter install gemini          # lean mode (default)
+skillrouter install gemini --catalog # catalog mode
 ```
 
 ### Manual usage

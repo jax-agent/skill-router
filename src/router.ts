@@ -137,8 +137,22 @@ export async function loadSkill(name: string, index: SkillIndex): Promise<string
 }
 
 /**
+ * Generate lean routing instructions for context injection.
+ * Constant size regardless of skill count (~50 tokens).
+ * Best for large skill collections (100+ skills).
+ */
+export function generateLeanContext(index: SkillIndex): string {
+  return `# SkillRouter — ${index.skillCount} skills available
+Before starting a task, check if there's a specialized skill for it:
+\`skillrouter find "description of what you need"\`
+To load a matched skill: \`skillrouter load <name>\`
+To browse all skills: \`skillrouter list\``;
+}
+
+/**
  * Generate a compact skill catalog for context injection.
  * Designed to be minimal — ~5 tokens per skill.
+ * Best for smaller collections (<100 skills) where browsability matters.
  */
 export function generateCatalog(index: SkillIndex): string {
   if (index.skills.length === 0) {
